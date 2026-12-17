@@ -68,7 +68,8 @@ public static class CrashDecision
             }
             if (kind == "mem" && a.MemNvml > 0)
             {
-                int n = Math.Max(0, a.MemNvml - (int)Math.Round(MemStepAfterburner * (a.MemRatio > 0 ? a.MemRatio : 0.5)));
+                // MemRatio is Afterburner per NVML unit, so an Afterburner step is divided by it (0.5: 250 = 500 NVML)
+                int n = Math.Max(0, a.MemNvml - (int)Math.Round(MemStepAfterburner / (a.MemRatio > 0 ? a.MemRatio : 0.5)));
                 return new(Backoff, $"Auto back-off after a GPU crash: memory offset lowered by {MemStepAfterburner} (Afterburner units)", true, "mem", a.Core, n);
             }
         }
@@ -106,7 +107,7 @@ public sealed class CrashWatch : IDisposable
     public bool Running { get { lock (_gate) return _watchers.Count > 0; } }
 
     /// <param name="gpu">Resolved when an action is applied (null = no GPU control right now: the action is only recorded).</param>
-    /// <param name="applied">Offsets in force now: core MHz, memory in NVML units, and the NVML/Afterburner ratio; null = stock.</param>
+    /// <param name="applied">Offsets in force now: core MHz, memory in NVML units, and the ratio (Afterburner units = NVML × ratio); null = stock.</param>
     /// <param name="saveOffsets">Persist the lowered (core, memNvml) as the saved result.</param>
     /// <param name="revertToStock">Persist "back at stock" (the GPU itself is reset here through <paramref name="gpu"/>).</param>
     public CrashWatch(Func<TuningConfig> cfg, Func<IGpuControl?> gpu, Func<(int Core, int MemNvml, double MemRatio)?> currentApplied,
