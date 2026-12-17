@@ -106,7 +106,7 @@ public sealed class CrashWatch : IDisposable
     public string? LastError { get; private set; }
     public bool Running { get { lock (_gate) return _watchers.Count > 0; } }
 
-    /// <param name="gpu">Resolved when an action is applied (null = no GPU control right now: the action is only recorded).</param>
+    /// <param name="gpu">Resolved when an action is applied (null = nothing to change on the card: the action only lowers the saved result).</param>
     /// <param name="applied">Offsets in force now: core MHz, memory in NVML units, and the ratio (Afterburner units = NVML × ratio); null = stock.</param>
     /// <param name="saveOffsets">Persist the lowered (core, memNvml) as the saved result.</param>
     /// <param name="revertToStock">Persist "back at stock" (the GPU itself is reset here through <paramref name="gpu"/>).</param>
@@ -232,7 +232,7 @@ public sealed class CrashWatch : IDisposable
                 _save(a.NewCore, a.NewMemNvml);
             }
             else { gpu?.ResetAll(); _revert(); }
-            return gpu == null ? a.Text + " (no GPU control: saved state only)" : a.Text;
+            return gpu == null ? a.Text + " (saved result only: no overclock on the card right now)" : a.Text;
         }
         catch (Exception ex) { return a.Text + $" (applying failed: {ex.Message})"; }
     }

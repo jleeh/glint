@@ -779,6 +779,7 @@ static class Program
                 // the GPU step can refuse (MSI Afterburner running, no GPU...): that must never skip the CPU undervolt below
                 try { gpuNote = svc.Tuning.OnStartup(crashed); if (gpuNote != null) svc.Rig.Log.Add("tuning: " + gpuNote); }
                 catch (Exception e) { gpuError = e.Message; svc.Rig.Log.Add("tuning: GPU overclock not re-applied: " + e.Message); }
+                try { svc.CheckHeldBackCrash(); } catch (Exception e) { svc.Rig.Log.Add("tuning: crash check: " + e.Message); }
                 try
                 {
                     cpuCrashNote = svc.Tuning.OnCpuCrash(crashed);

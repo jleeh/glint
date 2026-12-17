@@ -70,11 +70,12 @@ public sealed class GlintService : IDisposable
         Updater.Changed += s => Notify.Post(NoticeText.Updater(s));   // install progress / errors (the dashboard may be closed)
         Tuning = new Glint.Tuning.TuningService(() => Config, Glint.Tuning.TuningHardware.OpenGpu, Glint.Tuning.TuningHardware.OpenStress,
             () => Sensors.TryGetValue("gpu.memjunction", out var mj) ? mj : null, boost => Engine.GpuBoost = boost ?? 0);
-        Crashes = new Glint.Tuning.CrashWatch(() => Config.Tuning ?? new(), () => Tuning.OpenedGpu, () => Tuning.AppliedNow,
+        Crashes = new Glint.Tuning.CrashWatch(() => Config.Tuning ?? new(), () => Tuning.HeldBack == null ? Tuning.OpenedGpu : null, () => Tuning.AppliedNow ?? Tuning.HeldBack,
             (core, memNvml) => Tuning.BackOff(core, (int)Math.Round(memNvml * (Tuning.AppliedNow?.MemRatio ?? Tuning.State.MemRatio ?? 0.5)), "crash watch"),
             () => Tuning.Stock($"{Config.Tuning?.MaxCrashes} GPU crashes within {Config.Tuning?.CrashWindowDays} days: back to stock until you re-tune"));
         // a crash is always told: what crash watch saw and what it did about it
-        Crashes.Acted += (rec, act) => Notify.Post(NoticeText.Crash(rec, act));
+        // (a crash without a known cause that Glint held the overclock back for is told by the startup notification)
+        Crashes.Acted += (rec, act) => { if (!(_heldBackScan && act.Kind == Glint.Tuning.CrashDecision.None)) Notify.Post(NoticeText.Crash(rec, act)); };
         Cpu = new Glint.Tuning.CpuTuning(() => Config, () => Sensors.TryGetValue("cpu", out var c) ? c : null);
         Tuning.ActiveProfile = () => Config.ActiveProfile;
         Ai = new Glint.Tuning.AiTuner(Environment.ProcessPath ?? "Glint.exe");
@@ -261,6 +262,18 @@ public sealed class GlintService : IDisposable
             try { Apply(GlintConfig.Load(), save: false); }
             catch (Exception e) { LastError = "config: " + e.Message; Notify.Post(NoticeText.ConfigInvalid(e.Message)); }
         });
+    }
+
+    volatile bool _heldBackScan;
+
+    /// <summary>The PC crashed with the GPU overclock applied and Glint started without it: crash watch isn't running, so look
+    /// at that one crash now and lower the saved result if it was the GPU's. Otherwise picking the profile again later (or the
+    /// next clean start) would bring back the exact setting that crashed.</summary>
+    public void CheckHeldBackCrash()
+    {
+        if (Tuning.HeldBack == null || Config.Tuning?.CrashWatch != true) return;
+        _heldBackScan = true;
+        try { Crashes.ScanSinceBoot(); } finally { _heldBackScan = false; }
     }
 
     Action? _tuneDone;   // posts the "tune finished" notification once the run's check against stock has ended
