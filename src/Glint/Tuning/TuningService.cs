@@ -55,6 +55,9 @@ public sealed class TuningState
     public Dictionary<string, CpuBenchPair> CpuBench { get; set; } = new();
     /// <summary>Per profile: its GPU result measured back to back with stock (<see cref="TuningService.StartVerify"/>).</summary>
     public Dictionary<string, GpuBenchPair> GpuBench { get; set; } = new();
+    /// <summary>The GPU overclock Glint has on the card right now (null = stock), kept on disk so the next start knows whether
+    /// the PC died with it applied. A crash at stock must never count against the overclock.</summary>
+    public GpuApplied? GpuApplied { get; set; }
     /// <summary>The profile whose CPU undervolt Glint applied in this session (null = none): a crash while it's applied counts against it.</summary>
     public string? CpuAppliedProfile { get; set; }
     public int CpuCrashes { get; set; }
@@ -75,6 +78,9 @@ public sealed class TuneNotes
     /// <summary>Glint's CPU result, written when the search finishes or stops (it outlasts the AI's run).</summary>
     public string? Cpu { get; set; }
 }
+
+/// <summary>An applied GPU overclock and the profile it came from (<see cref="TuningState.GpuApplied"/>).</summary>
+public sealed record GpuApplied(string Profile, int Core, int MemAb);
 
 /// <param name="PowerPct">Power limit as % of the card's default (efficiency mode); null = the default behaviour (unlocked when overclocked).</param>
 public sealed record GpuSaved(int Core, int MemAb, DateTime When, string Driver, string Vbios, int TestedCore, int TestedMemAb, int? PowerPct = null);
@@ -114,6 +120,9 @@ public sealed class TuningService : IDisposable
     public string? OpenError { get; private set; }
     /// <summary>Offsets currently applied by Glint (null = stock): what crash watch backs off from.</summary>
     public (int Core, int MemNvml, double MemRatio)? AppliedNow { get; private set; }
+    /// <summary>The overclock that was applied when the PC crashed, while this session runs without it (null = none was, or one
+    /// is applied again). Crash watch lowers the saved result from here; the card itself stays at stock.</summary>
+    public (int Core, int MemNvml, double MemRatio)? HeldBack { get; private set; }
     /// <summary>The GPU if it has been opened (crash watch never opens it on its own).</summary>
     public IGpuControl? OpenedGpu => _gpu;
     /// <summary>Raised on every phase / progress change (the dashboard and the AI transcript listen).</summary>
@@ -186,8 +195,11 @@ public sealed class TuningService : IDisposable
     public string? OnStartup(bool lastShutdownWasCrash)
     {
         string? note = null;
+        GpuApplied? died;   // the overclock the last session ended with
         lock (_gate)
         {
+            died = State.Testing == null ? State.GpuApplied : null;   // died in a test: that setting is recorded below instead
+            if (State.GpuApplied != null) { State.GpuApplied = null; Save(); }
             if (State.Testing is { } t)
             {
                 State.History.Add(t with { Ok = false, Why = "the PC crashed or froze during this test" });
@@ -200,7 +212,12 @@ public sealed class TuningService : IDisposable
             if (State.Saved is { } legacy && State.Profiles.Count == 0) { State.Profiles[ActiveProfile()] = legacy; Save(); }
         var c = T;
         if (!c.Enabled || State.StockMode || ActiveSaved is not { } s) return note;   // the active profile always re-applies (unless the user chose Stock)
-        if (lastShutdownWasCrash) return Say("Saved overclock not applied: the last shutdown was a crash.");
+        if (lastShutdownWasCrash)
+        {
+            double r = State.MemRatio ?? 0.5;
+            if (State.RevertedReason == null && died == new GpuApplied(ActiveProfile(), s.Core, s.MemAb)) HeldBack = (s.Core, (int)Math.Round(s.MemAb / r), r);
+            return Say("Saved overclock not applied: the last shutdown was a crash.");
+        }
         if (State.RevertedReason != null) return Say("Saved overclock not applied: " + State.RevertedReason);
         var gpu = Gpu();
         if (gpu == null) return note;
@@ -296,7 +313,8 @@ public sealed class TuningService : IDisposable
         int memNvml = TuningLimits.ClampMemNvml((int)Math.Round(memAb / ratio), ratio);
         var rec = new GpuTestRecord(DateTime.Now, core, memAb, seconds, light, false, null, null, null, null, null, null, gpu.Driver);
         lock (_gate) { State.Testing = rec; Save(); }     // on disk before the card sees the setting
-        if (AppliedNow != null) { AppliedNow = null; Applied?.Invoke(0, 0); }   // the test ends at stock
+        if (AppliedNow != null) { AppliedNow = null; MarkApplied(null); Applied?.Invoke(0, 0); }   // the test ends at stock
+        HeldBack = null;
         double peakCore = 0, peakMem = 0, power = 0; int loadMhz = 0, samples = 0; bool thermal = false, powerCap = false;
         var goal = CurrentGoal;   // goal run: the fans follow the AI profile's curve and their duty is the noise proxy
         double fanSum = 0, fanPeak = 0, rpmSum = 0; int fanN = 0, rpmN = 0;
@@ -523,12 +541,19 @@ public sealed class TuningService : IDisposable
         if (powerPct is int pp) LimitPower(gpu, pp);
         else { if (_powerLowered) LimitPower(gpu, 100); if (c != 0 || m != 0) UnlockPower(gpu); }
         _powerLowered = powerPct is < 100;
+        MarkApplied(c == 0 && m == 0 ? null : new GpuApplied(ActiveProfile(), core, memAb));   // on disk before the card sees it
+        HeldBack = null;
         gpu.SetOffset(ClockKind.Core, c);
         gpu.SetOffset(ClockKind.Memory, m);
         AppliedNow = c == 0 && m == 0 && powerPct == null ? null : (c, m, ratio);
         Say($"Applied core {core:+0;-0} / memory {memAb:+0;-0}{(powerPct is int p2 ? $", power limit {p2}%" : "")} ({by})");
         Applied?.Invoke(core, memAb);
         return new { applied = true, core, memAb };
+    }
+
+    void MarkApplied(GpuApplied? a)
+    {
+        lock (_gate) { if (State.GpuApplied == a) return; State.GpuApplied = a; Save(); }
     }
 
     /// <summary>Raised when offsets are applied (crash watch starts watching) or the card goes back to stock (core=memAb=0).</summary>
@@ -718,6 +743,7 @@ public sealed class TuningService : IDisposable
             Save();
         }
         Say($"Backed off to core {core:+0;-0} / memory {memAb:+0;-0}: {reason}");
+        if (HeldBack is { } h) { HeldBack = (Math.Max(0, core), (int)Math.Round(Math.Max(0, memAb) / h.MemRatio), h.MemRatio); return; }   // the card stays at stock
         if (_gpu != null && !Busy) ApplyNow(Math.Max(0, core), Math.Max(0, memAb), "crash back-off", State.Profiles.GetValueOrDefault(ActiveProfile())?.PowerPct);
     }
 
@@ -733,7 +759,8 @@ public sealed class TuningService : IDisposable
         if (Busy) { _stop = true; _job?.Join(15000); }
         var gpu = _gpu;
         var errs = gpu?.ResetAll() ?? Array.Empty<string>();
-        AppliedNow = null;
+        AppliedNow = null; HeldBack = null;
+        MarkApplied(null);
         if (reason != null) lock (_gate) { State.RevertedReason = reason; Save(); }
         Say("GPU back to stock" + (reason != null ? ": " + reason : ""));
         Applied?.Invoke(0, 0);

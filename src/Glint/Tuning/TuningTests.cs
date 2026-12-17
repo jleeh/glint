@@ -190,6 +190,58 @@ public static class TuningTests
             var st2 = s1.State; st2.RevertedReason = null; st2.Profiles["Default"] = st2.Profiles["Default"] with { Driver = "111.11" };
             C("startup apply skipped after a driver change", s1.OnStartup(false)?.Contains("driver") == true && g1.GetOffset(ClockKind.Core) == 0);
 
+            // ---- a crash with the overclock applied counts against it, although this session runs at stock
+            {
+                var (h1, _) = Make(new SimConfig { UnstableCore = 400 }, "held.json");
+                h1.State.Profiles["Default"] = new GpuSaved(150, 1000, DateTime.Now, "610.62", "SIM.0", 150, 1000);
+                var drv = Make(new SimConfig(), "drv.json").gpu; h1.State.Profiles["Default"] = h1.State.Profiles["Default"] with { Driver = drv.Driver, Vbios = drv.Vbios };
+                h1.OnStartup(false);
+                C("applied overclock is on disk while it is applied", h1.AppliedNow != null && JsonSerializer.Deserialize<TuningState>(File.ReadAllText(Path.Combine(dir, "held.json")), GlintConfig.Json)!.GpuApplied == new GpuApplied("Default", 150, 1000));
+                // the PC dies here; next boot: held back, and crash watch (wired as GlintService wires it) sees the bugcheck
+                var (h2, g2) = Make(new SimConfig { UnstableCore = 400 }, "held.json");
+                h2.OnStartup(true);
+                C("after a crash the overclock that was applied is remembered as held back", h2.HeldBack == (150, 2000, 0.5) && h2.AppliedNow == null, $"{h2.HeldBack}");
+                CrashWatch Watch(TuningService s, string file) => new(() => cfg.Tuning, () => s.HeldBack == null ? s.OpenedGpu : null, () => s.AppliedNow ?? s.HeldBack,
+                    (c, m) => s.BackOff(c, (int)Math.Round(m * 0.5), "crash watch"), () => s.Stock("crashes"), Path.Combine(dir, file), 2, Path.Combine(dir, "nodumps"));
+                CrashEvent Bug(long id, string code, int day) => new(CrashEvents.ProvWer, 1001, id, "System", new DateTime(2026, 1, day, 9, 0, 0, DateTimeKind.Utc), new Dictionary<string, string>(), [$"0x{code} (0x1, 0x2, 0x3, 0x4)"]);
+                using (var w2 = Watch(h2, "held-crashes.json"))
+                {
+                    var rec = w2.Process(Bug(1, "00000116", 1));
+                    C("GPU bugcheck with the overclock held back lowers the saved result", rec is { Counts: true, Step: "core", AppliedCore: 150 } && h2.ActiveSaved is { Core: 135, MemAb: 1000 }, $"{rec?.ActionText} -> {h2.ActiveSaved?.Core}/{h2.ActiveSaved?.MemAb}");
+                    C("the card stays at stock while the overclock is held back", g2.SetCalls == 0 && h2.AppliedNow == null, $"{g2.SetCalls} writes");
+                }
+                // a second crash in a row happened at stock: it must not cost another step
+                var (h3, _) = Make(new SimConfig { UnstableCore = 400 }, "held.json");
+                h3.OnStartup(true);
+                using (var w3 = Watch(h3, "held-crashes.json"))
+                {
+                    var rec = w3.Process(Bug(2, "00000116", 2));
+                    C("a crash at stock right after is not blamed on the overclock", h3.HeldBack == null && rec is { Counts: false, AppliedCore: null } && h3.ActiveSaved?.Core == 135, rec?.ActionText ?? "null");
+                }
+                // picked again: applied with the lower result, no longer held back
+                h3.OnProfileChanged("Default");
+                C("picking the profile again applies the lowered result", h3.AppliedNow == (135, 2000, 0.5) && h3.HeldBack == null, $"{h3.AppliedNow}");
+                h3.Stock();
+                C("back at stock: nothing is marked as applied", JsonSerializer.Deserialize<TuningState>(File.ReadAllText(Path.Combine(dir, "held.json")), GlintConfig.Json)!.GpuApplied == null);
+                // an unknown cause (power loss, freeze) changes nothing
+                h3.OnProfileChanged("Default");
+                var (h4, _) = Make(new SimConfig { UnstableCore = 400 }, "held.json");
+                h4.OnStartup(true);
+                using (var w4 = Watch(h4, "held-crashes.json"))
+                {
+                    var rec = w4.Process(new CrashEvent(CrashEvents.ProvKernelPower, 41, 3, "System", new DateTime(2026, 1, 3, 9, 0, 0, DateTimeKind.Utc), new Dictionary<string, string> { ["BugcheckCode"] = "0" }, []));
+                    C("an unexplained shutdown is recorded but changes nothing", h4.HeldBack != null && rec is { Counts: false, Suspect: "unknown" } && h4.ActiveSaved?.Core == 135, rec?.ActionText ?? "null");
+                }
+                // the saved result is unchanged by that one, so only the cleared marker tells that the next crash was at stock
+                var (h5, _) = Make(new SimConfig { UnstableCore = 400 }, "held.json");
+                h5.OnStartup(true);
+                using (var w5 = Watch(h5, "held-crashes.json"))
+                {
+                    var rec = w5.Process(Bug(4, "00000116", 4));
+                    C("a GPU crash at stock after an unexplained shutdown is not blamed on the overclock", h5.HeldBack == null && rec is { Counts: false, AppliedCore: null } && h5.ActiveSaved?.Core == 135, rec?.ActionText ?? "null");
+                }
+            }
+
             // ---- temperatures: the card's own throttle point is a performance limit, only an emergency stops a test
             cfg.Tuning.EmergencyCoreC = 75;
             var (sh, gh) = Make(new SimConfig { AmbientC = 50, SlowdownC = null }, "hot.json");

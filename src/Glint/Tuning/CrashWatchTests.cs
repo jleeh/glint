@@ -154,18 +154,28 @@ public static class CrashWatchTests
         // ---- decisions
         using (var rg = new Rig())
         {
-            rg.Cfg.MaxCrashes = 10;
+            rg.Cfg.MaxCrashes = 10; rg.Applied = (150, 1200, 0.5);
             rg.Tdr(0);
             var a1 = rg.Saved.ElementAtOrDefault(0);
             rg.Tdr(10); var a2 = rg.Saved.ElementAtOrDefault(1);
             rg.Tdr(20); var a3 = rg.Saved.ElementAtOrDefault(2);
-            C("back-off sequence: core -15, then memory -250 AB (-125 NVML), then core again",
-                a1 == (135, 400) && a2 == (135, 275) && a3 == (120, 275), $"{a1} {a2} {a3}");
-            C("back-off sets the GPU offsets through IGpuControl", rg.Gpu.Calls.Take(2).SequenceEqual(["Core=135", "Memory=400"]), string.Join(",", rg.Gpu.Calls));
+            C("back-off sequence: core -15, then memory -250 AB (-500 NVML at ratio 0.5), then core again",
+                a1 == (135, 1200) && a2 == (135, 700) && a3 == (120, 700), $"{a1} {a2} {a3}");
+            C("back-off sets the GPU offsets through IGpuControl", rg.Gpu.Calls.Take(2).SequenceEqual(["Core=135", "Memory=1200"]), string.Join(",", rg.Gpu.Calls));
         }
+        // the saved result is in Afterburner units (NVML × ratio): a memory step must take off what the notification says
+        foreach (var ratio in new[] { 0.5, 1.0, 0.25 })
+            using (var rg = new Rig())
+            {
+                rg.Cfg.MaxCrashes = 10; rg.Applied = (150, (int)(3000 / ratio), ratio);
+                rg.Tdr(0); rg.Tdr(10);
+                int ab = (int)Math.Round(rg.Saved[^1].Item2 * ratio);
+                C($"memory back-off takes exactly {CrashDecision.MemStepAfterburner} Afterburner units off the saved offset (ratio {ratio.ToString(System.Globalization.CultureInfo.InvariantCulture)})",
+                    ab == 3000 - CrashDecision.MemStepAfterburner, $"3000 -> {ab}");
+            }
         using (var rg = new Rig())
         {
-            rg.Cfg.MaxCrashes = 99; rg.Applied = (10, 200, 0.5);
+            rg.Cfg.MaxCrashes = 99; rg.Applied = (10, 700, 0.5);
             for (int i = 0; i < 5; i++) rg.Tdr(i);
             C("never below 0: offsets bottom out at 0/0 (stock) and later crashes are not counted",
                 rg.Saved.All(s => s.Item1 >= 0 && s.Item2 >= 0) && rg.Saved[^1] == (0, 0) && rg.Saved.Count == 3 && rg.Watch.Records[^1].Counts == false, string.Join(";", rg.Saved));

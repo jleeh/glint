@@ -91,7 +91,7 @@ public static class NotificationTests
             var back = NoticeText.Crash(tdr, new CrashAction(CrashDecision.Backoff, "Auto back-off after a GPU crash: core offset +300 -> +285 MHz", true, "core", 285, 5000));
             C("GPU crash with a back-off: says what crashed and the new core offset",
                 back is { Category: "crashes", Level: "warning", Title: "GPU crash: overclock lowered", Page: "tuning" } && back.Value.Text.Contains("NVIDIA driver reset (nvlddmkm 153)") && back.Value.Text.Contains("+300 → +285 MHz"), back?.Text ?? "null");
-            var mem = NoticeText.Crash(tdr, new CrashAction(CrashDecision.Backoff, "x", true, "mem", 300, 4875));
+            var mem = NoticeText.Crash(tdr, new CrashAction(CrashDecision.Backoff, "x", true, "mem", 300, 4500));
             C("GPU crash with a memory back-off says so", mem?.Text.Contains("Memory offset lowered by 250") == true, mem?.Text ?? "null");
             var rev = NoticeText.Crash(tdr, new CrashAction(CrashDecision.Revert, "Reverted to stock: 3 GPU-suspect crashes in 7 days. Re-run the tuner to try again.", true, "revert"));
             C("GPU crash that reverts to stock: says the overclock is gone and why",
