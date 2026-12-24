@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.jleeh/glint",
+  "title": "Glint",
+  "description": "RGB lighting, fan control and hardware monitoring for Windows. Needs the Glint app installed.",
+  "repository": { "url": "https://github.com/jleeh/glint", "source": "github" },
+  "version": "0.0.0",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/jleeh/glint/releases/download/v0.0.0/Glint-0.0.0.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

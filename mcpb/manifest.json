@@ -1,0 +1,22 @@
+{
+  "manifest_version": "0.3",
+  "name": "glint",
+  "display_name": "Glint",
+  "version": "0.0.0",
+  "description": "Control RGB lighting, fans and hardware sensors on a Windows PC through Glint.",
+  "long_description": "Connects an AI assistant to the Glint app running on this PC: read sensors, tune fan curves, change lighting and write device plugins. Glint must be installed first: https://github.com/jleeh/glint/releases",
+  "author": { "name": "Glint contributors", "url": "https://github.com/jleeh/glint" },
+  "repository": { "type": "git", "url": "https://github.com/jleeh/glint.git" },
+  "documentation": "https://github.com/jleeh/glint/blob/main/docs/AI-GUIDE.md",
+  "support": "https://github.com/jleeh/glint/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/index.js"] }
+  },
+  "tools_generated": true,
+  "keywords": ["rgb", "fan-control", "hardware-monitor", "windows"],
+  "license": "GPL-3.0",
+  "compatibility": { "platforms": ["win32"], "runtimes": { "node": ">=18.0.0" } }
+}

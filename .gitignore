@@ -21,6 +21,8 @@
 !/src/
 !/installer/
 !/tools/
+!/mcpb/
+!/server.json
 
 # build output / local
 bin/
