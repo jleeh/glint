@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'installer/**'
+      - 'mcpb/**'
+      - 'tools/build-mcpb.js'
       - 'src/Glint/Glint.csproj'
       - 'src/Glint/Core/Updater.cs'
       - '.github/workflows/installer-test.yml'
@@ -68,6 +70,19 @@ jobs:
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Glint.lnk")) { throw 'start menu shortcut missing' }
           $p = Start-Process (Join-Path $d 'Glint.exe') -ArgumentList 'selftest', "$PWD\selftest-installed.json" -Wait -PassThru -NoNewWindow -WorkingDirectory $d
           if ($p.ExitCode -ne 0) { Get-Content selftest-installed.json; throw 'selftest from install dir failed' }
+      - name: MCP bundle launcher (against the installed Glint)
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          node tools/build-mcpb.js stage 0.0.1 out/mcpb
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $in = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}', '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+          $r = $in | node out/mcpb/server/index.js | ForEach-Object { $_ | ConvertFrom-Json }
+          if ($LASTEXITCODE -ne 0) { throw "launcher exit code $LASTEXITCODE" }
+          if (($r | Where-Object id -eq 1).result.serverInfo.name -ne 'glint') { throw 'no initialize reply through the launcher' }
+          $n = @(($r | Where-Object id -eq 2).result.tools).Count
+          if ($n -lt 20) { throw "only $n tools through the launcher" }
+          "$n tools"
       - name: Silent upgrade (the same setup again, run the way Glint's one-click update runs it)
         timeout-minutes: 10
         shell: pwsh

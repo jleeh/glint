@@ -56,6 +56,13 @@ jobs:
         run: |
           Copy-Item install.ps1, selftest.ps1, LICENSE, NOTICE.md, README.md out/publish/
           Compress-Archive out/publish/* "out/Glint-${{ env.VERSION }}-portable-win-x64.zip"
+      - name: MCP bundle (launcher for the installed Glint's MCP server)
+        shell: pwsh
+        run: |
+          node tools/build-mcpb.js stage $env:VERSION out/mcpb
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive out/mcpb/* out/mcpb.zip
+          Move-Item out/mcpb.zip "out/Glint-$env:VERSION.mcpb"
       - name: Checksums (SHA256SUMS.txt)
         shell: pwsh
         run: |
@@ -75,10 +82,39 @@ jobs:
           subject-path: |
             out/Glint-Setup-${{ env.VERSION }}.exe
             out/Glint-${{ env.VERSION }}-portable-win-x64.zip
+            out/Glint-${{ env.VERSION }}.mcpb
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
             out/Glint-Setup-${{ env.VERSION }}.exe
             out/Glint-${{ env.VERSION }}-portable-win-x64.zip
+            out/Glint-${{ env.VERSION }}.mcpb
             out/SHA256SUMS.txt
           generate_release_notes: true
+
+  # Lists the release in the MCP registry as io.github.jleeh/glint. Separate job: a registry problem can't fail the release.
+  mcp-registry:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write       # the registry accepts GitHub's OIDC token as proof of the io.github.jleeh namespace
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish
+        env:
+          PUBLISHER_VERSION: v1.8.42
+          PUBLISHER_SHA256: f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694
+        run: |
+          set -euo pipefail
+          v="${GITHUB_REF_NAME#v}"
+          curl -fsSL -o publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  publisher.tar.gz" | sha256sum -c
+          tar xzf publisher.tar.gz mcp-publisher
+          curl -fsSL -o glint.mcpb "https://github.com/$GITHUB_REPOSITORY/releases/download/v$v/Glint-$v.mcpb"
+          node tools/build-mcpb.js server "$v" glint.mcpb server.json
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
