@@ -28,7 +28,7 @@
     <PackageReference Include="Microsoft.ClearScript.V8" Version="7.5.1.1" />
     <PackageReference Include="Microsoft.ClearScript.V8.Native.win-x64" Version="7.5.1.1" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
-    <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
   </ItemGroup>
 
   <ItemGroup>
